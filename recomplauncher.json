@@ -1,0 +1,82 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "DavidXP3P/moonlight-museum-recompiled",
+  "name": "Moonlight Museum Recompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Kaze no Klonoa: Moonlight Museum ROM (Japan, WonderSwan)",
+      "help": "Your own dump of the Japanese cartridge: a .ws file, or a .zip holding one.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "ws",
+            "wsc",
+            "zip"
+          ]
+        }
+      ],
+      "dumps": [
+        {
+          "name": "Kaze no Klonoa: Moonlight Museum (Japan)",
+          "crc32": "80C6EF12",
+          "size": 1048576
+        }
+      ]
+    },
+    {
+      "id": "patch",
+      "label": "English translation patch (optional)",
+      "role": "update",
+      "optional": true,
+      "help": "The fan translation Moonlight Museum 1.1 (IPS), as downloaded (.zip) or unpacked. Leave it out to play in Japanese.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "ips",
+            "bps",
+            "ups",
+            "zip"
+          ]
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "moonlight-museum-recompiled.exe",
+      "moonlight-museum-recompiled-linux-x86_64.AppImage",
+      "moonlight-museum-recompiled"
+    ],
+    "args": [
+      "--game={input:game}",
+      "--patch={input:patch}"
+    ]
+  },
+  "saves": [
+    "{data}/saves",
+    "{data}/settings.ini"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}"
+      }
+    ]
+  },
+  "exit_codes": {
+    "3": "This file is not the Kaze no Klonoa (Japan) cartridge. Pick your .ws dump again on the game's page."
+  },
+  "retroachievements": true,
+  "system": {
+    "windows": {
+      "version": "10"
+    },
+    "linux": {
+      "glibc": "2.35"
+    }
+  }
+}

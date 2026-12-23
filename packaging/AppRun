@@ -1,0 +1,5 @@
+#!/bin/sh
+# Starts the game from the AppImage (or its unpacked folder, as RecompLauncher runs it).
+here="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$here/usr/bin/moonlight-museum-recompiled" "$@"

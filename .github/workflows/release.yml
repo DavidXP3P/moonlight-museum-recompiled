@@ -1,0 +1,107 @@
+# Test builds and releases.
+#
+# - Run it by hand (Actions > release > Run workflow): Linux and Windows packages as downloadable
+#   artifacts of that run, no release.
+# - Push a tag like v0.2.0: the same packages published as a release.  Versions before 1.0
+#   (v0.2.0) and tags with a "-" (v1.0.0-beta) make a pre-release.
+#
+# Linux is built on Ubuntu 22.04 (runs on glibc 2.35 and newer), Windows in MSYS2 UCRT64.
+# No game files are used or shipped.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libsdl2-dev libcurl4-openssl-dev zlib1g-dev libfuse2 file python3
+      - name: appimagetool
+        run: |
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
+          APPIMAGETOOL="$PWD/appimagetool" packaging/package-linux.sh "$version" "$PWD/out"
+      # Kept before the checks, so a failed check still leaves the packages to look at.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*
+      - name: Starts (a missing ROM exits with 3), also unpacked as RecompLauncher runs it
+        run: |
+          cd out
+          mkdir t && tar -xzf *.tar.gz -C t
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy t/moonlight-museum-recompiled --game=/nonexistent.ws --frames 1 || test $? -eq 3
+          ./*.AppImage --appimage-extract >/dev/null
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy env -u APPIMAGE squashfs-root/AppRun --game=/nonexistent.ws --frames 1 || test $? -eq 3
+          rm -rf t squashfs-root
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-zlib
+            python zip unzip
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
+          packaging/package-windows.sh "$version" "$PWD/out"
+      # Kept before the checks, so a failed check still leaves the packages to look at.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+      - name: The DLLs the program needs (from the zip, or Windows' own)
+        timeout-minutes: 3
+        run: |
+          mkdir -p t && cd t && unzip -q -o ../out/*.zip
+          # Without MSYS2's own folders on PATH, so a DLL missing from the zip shows up as not found.
+          PATH=/usr/bin:/c/Windows/System32:/c/Windows timeout 60 ldd moonlight-museum-recompiled.exe | tee ../ldd.txt
+          ! grep -E "not found|\?\?\?|/ucrt64/" ../ldd.txt
+      - name: Starts from the unpacked zip with only its own DLLs (a missing ROM exits with 3)
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./packaging/windows/check-start.ps1 t
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*|v0.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" $pre \
+            --title "Moonlight Museum Recompiled $GITHUB_REF_NAME" --generate-notes

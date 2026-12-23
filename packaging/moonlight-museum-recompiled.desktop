@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Moonlight Museum Recompiled
+Comment=Kaze no Klonoa: Moonlight Museum, rebuilt for PC (needs your own ROM)
+Exec=moonlight-museum-recompiled
+Icon=moonlight-museum-recompiled
+Categories=Game;
+Terminal=false

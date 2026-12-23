@@ -1,0 +1,12 @@
+# Build trees and packages
+build*/
+dist/
+# Game data and anything made from it: never commit
+*.ws
+*.wsc
+*.zip
+*.sav
+*.ieeprom
+*.ips
+*.bps
+*.ups
