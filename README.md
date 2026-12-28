@@ -22,9 +22,9 @@ compared picture by picture with the original running in an emulator. Around the
 what you would expect from a PC version: a widescreen view, sharp or smoothed graphics, controller
 support, achievements and an English translation.
 
-> **Pre-release.** The whole game can be played from start to finish. If something looks or plays
-> differently from the original, please [open an issue](../../issues) with the stage, what you did
-> and, if you can, a screenshot (on Windows, also the log file, see below).
+If something looks or plays differently from the original, please [open an issue](../../issues)
+with the stage, what you did and, if you can, a screenshot (on Windows, also the log file, see
+below).
 
 ## What you need
 

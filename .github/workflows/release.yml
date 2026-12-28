@@ -1,4 +1,4 @@
-# Test builds and releases.
+# Release builds (and test builds by hand).
 #
 # - Run it by hand (Actions > release > Run workflow): Linux and Windows packages as downloadable
 #   artifacts of that run, no release.
@@ -48,6 +48,11 @@ jobs:
           SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy t/moonlight-museum-recompiled --game=/nonexistent.ws --frames 1 || test $? -eq 3
           ./*.AppImage --appimage-extract >/dev/null
           SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy env -u APPIMAGE squashfs-root/AppRun --game=/nonexistent.ws --frames 1 || test $? -eq 3
+          # The program each package's recomplauncher.json names is at the top of the unpacked package.
+          for d in t squashfs-root; do
+            p=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))['start']['program'][0])" "$d/recomplauncher.json")
+            test -x "$d/$p" || { echo "$d: $p is not in the package"; exit 1; }
+          done
           rm -rf t squashfs-root
 
   windows:
@@ -83,6 +88,8 @@ jobs:
           # Without MSYS2's own folders on PATH, so a DLL missing from the zip shows up as not found.
           PATH=/usr/bin:/c/Windows/System32:/c/Windows timeout 60 ldd moonlight-museum-recompiled.exe | tee ../ldd.txt
           ! grep -E "not found|\?\?\?|/ucrt64/" ../ldd.txt
+          p=$(python -c "import json, sys; print(json.load(open(sys.argv[1]))['start']['program'][0])" recomplauncher.json)
+          test -f "$p" || { echo "$p is not in the zip"; exit 1; }
       - name: Starts from the unpacked zip with only its own DLLs (a missing ROM exits with 3)
         shell: pwsh
         timeout-minutes: 5

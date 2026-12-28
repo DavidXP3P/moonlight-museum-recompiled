@@ -48,7 +48,8 @@ cp "$root/packaging/$name.desktop" "$app/$name.desktop"
 cp "$root/packaging/icon.png" "$app/$name.png"
 cp "$root/packaging/README.txt" "$stage/tar/LICENSE.txt" "$stage/tar/LICENSE-rcheevos.txt" "$app/"
 appimage=$out/$name-$version-linux-x86_64.AppImage
-python3 "$root/packaging/set-program.py" "$root/recomplauncher.json" "$app/recomplauncher.json" "$(basename "$appimage")"
+# RecompLauncher unpacks an AppImage into a plain folder and starts the program from there.
+python3 "$root/packaging/set-program.py" "$root/recomplauncher.json" "$app/recomplauncher.json" AppRun
 ARCH=x86_64 "$tool" --no-appstream "$app" "$appimage"
 echo "wrote $appimage"
 rm -rf "$stage"
