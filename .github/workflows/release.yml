@@ -1,6 +1,6 @@
 # Release builds (and test builds by hand).
 #
-# - Run it by hand (Actions > release > Run workflow): Linux and Windows packages as downloadable
+# - Run it by hand (Actions > release > Run workflow): Linux, Windows and Android packages as downloadable
 #   artifacts of that run, no release.
 # - Push a tag like v0.2.0: the same packages published as a release.  Versions before 1.0
 #   (v0.2.0) and tags with a "-" (v1.0.0-beta) make a pre-release.
@@ -95,9 +95,72 @@ jobs:
         timeout-minutes: 5
         run: ./packaging/windows/check-start.ps1 t
 
+  # The Android app (android/).  Releases are signed with the project's own key, from four
+  # repository secrets (Settings > Secrets and variables > Actions):
+  #   ANDROID_KEYSTORE_BASE64  the keystore file, base64-encoded
+  #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+  # Without them a run by hand builds a debug APK to try out, and a tag leaves the APK out of the
+  # release (an APK signed with another key could never update the real one).
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SDL2_VERSION: 2.32.10
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 9.9.4
+      - name: NDK, CMake and SDL2
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.31.6" "platforms;android-36" >/dev/null
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "SDL2_DIR=$RUNNER_TEMP/SDL2-$SDL2_VERSION" >> "$GITHUB_ENV"
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is not signed for release"
+            exit 0
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          {
+            echo "MMR_KEYSTORE=$RUNNER_TEMP/release.keystore"
+            echo "MMR_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "MMR_KEY_ALIAS=$KEY_ALIAS"
+            echo "MMR_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
+          mkdir -p out
+          cd android
+          if [ -n "$MMR_KEYSTORE" ]; then
+            gradle --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "../out/moonlight-museum-recompiled-$version-android-arm64.apk"
+          elif [ "$GITHUB_REF_TYPE" != tag ]; then
+            gradle --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../out/moonlight-museum-recompiled-$version-android-debug.apk"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: out/*
+          if-no-files-found: ignore
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, windows]
+    needs: [linux, windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

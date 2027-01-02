@@ -26,7 +26,8 @@ Starting
   Saves go next to the ROM as "Kaze no Klonoa.sav", like the cartridge's
   battery save. With a file named portable.txt beside the program, settings
   and saves stay beside the program instead. In RecompLauncher they go to
-  its data folder.
+  its data folder, and the launcher's cloud saves share them with the
+  Android app. A save from an older version is taken over by itself.
 
   Settings:  Windows  %APPDATA%\Moonlight Museum Recompiled\settings.ini
              Linux    ~/.config/moonlight-museum-recompiled/settings.ini
@@ -41,6 +42,8 @@ Controls (keyboard / controller, change them in the menu)
   Menu            Esc or F10 / controller Back
   Save state      F5 / any free button (Options > Controls)
   Load state      F9 / any free button
+  Rewind          Backspace / left shoulder (hold)
+  Fast forward    Tab / right shoulder (hold, or press to switch)
   Fullscreen      F11
   Collision view  F1
   Pause / step    F2 holds the game, F3 lets one frame through
@@ -66,8 +69,9 @@ Menu (pauses the game)
                 console speaker, soft), stereo / mono, synthesis, sample
                 rate, buffer, a switch for each sound channel
     Controls    input lag, rumble and its strength, stick dead zone,
-                keyboard keys, controller buttons, which button selects
-                in the menus
+                rewind (off, up to 10-60 s), fast forward (2x-8x, hold or
+                switch), keyboard keys, controller buttons, which button
+                selects in the menus
     Game        translation on / off, the patch file (typed or picked),
                 "Show on Discord" (off at first)
   Achievements  RetroAchievements: switch, status, log in / out, pop-ups,
@@ -110,6 +114,10 @@ Menu (pauses the game)
   pause while a cheat is on, and warping is off while they are on; save
   states keep the achievement progress. Hardcore is not available: it needs
   RetroAchievements to approve this program first.
+
+  Started from RecompLauncher, the game also unlocks the launcher's own 16
+  achievements; progress from an older save counts when you load it.
+  Rewind, save states, warps and cheats make those unlocks "casual".
 
   Translation: the game reads a fan translation patch (IPS, BPS or UPS, raw
   or zipped) and applies it in memory when it starts; the ROM file is never

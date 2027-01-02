@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -27,8 +28,8 @@ namespace mmr {
 class GameSession {
 public:
     GameSession(const Rom& rom, SoundDriver& sound);
-    /// After copying a session (save states): room_ still points into the source's stages; this
-    /// points it at the same room in this session's own copy.
+    /// After copying a session (save states, rewind): copies share the stages, so room_ is still
+    /// right; kept for sessions with stages of their own.
     void rebase_room(const GameSession& from);
 
     /// Stage entry (state 3): stage_index 0-35.  False if there is no such stage.
@@ -287,7 +288,7 @@ private:
 
     const Rom& rom_;
     SoundDriver& sound_;
-    std::vector<Stage> stages_;
+    std::shared_ptr<const std::vector<Stage>> stages_;   // read only: copies (save states, rewind) share it
     std::array<u8, 0x4000> ram_{};
     std::array<u8, 32> palettes_{};
     CollisionMap collision_{1, 1};

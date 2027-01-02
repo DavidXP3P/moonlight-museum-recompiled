@@ -28,6 +28,7 @@
 #include "../frontend/png.hpp"
 #include "../frontend/settings.hpp"
 #include "../frontend/stick.hpp"
+#include "../frontend/touch_controls.hpp"
 #include "platform.hpp"
 #include "stage.hpp"
 
@@ -40,10 +41,11 @@ struct SetupLine {
     std::string text;
     SDL_Color color{255, 255, 255, 255};
 };
-enum class SetupKey { None, Quit, Drop, Enter, Space, Escape };
+enum class SetupKey { None, Quit, Drop, Enter, Space, Escape, Tap };
 struct SetupEvent {
     SetupKey key = SetupKey::None;
     std::string path;                    // SetupKey::Drop: the file dropped on the window
+    int line = -1;                       // SetupKey::Tap: the line tapped (-1 between lines)
 };
 
 class Sdl2Platform : public Platform {
@@ -75,6 +77,10 @@ public:
     /// The settings changed in the menu since the last call (the caller saves them).
     bool take_settings_changed();
     void set_fps(double fps) { fps_ = fps; }
+    /// A short note in the picture's top right corner ("<< Rewind", ">> 3x"); empty for none.
+    void set_mark(std::string mark) { mark_ = std::move(mark); }
+    /// Fast forward switched off (a load, a warp, the menu).
+    void stop_fast() { fast_on_ = false; }
     bool has_audio() const { return audio_ != 0; }
     /// The rate the device was opened with (settings.sample_rate, or what the device accepted).
     int sample_rate() const { return rate_; }
@@ -237,6 +243,14 @@ private:
     std::size_t prime_ = 0;              // samples queued before playback starts
     int underruns_ = 0;
     std::uint16_t previous_ = 0;
+    TouchControls touch_;
+    bool touch_mode_ = false;            // the on-screen buttons show (the screen was touched last)
+    bool touch_mouse_blocked_ = false;
+    int setup_top_ = 0, setup_line_h_ = 0;   // where setup_frame drew its lines (taps)   // the finger the mouse follows went down on a button
+    void touch_event(const SDL_Event& e);
+    void draw_touch();
+    bool fast_on_ = false;               // fast forward switched on (Settings::fast_toggle)
+    std::string mark_;                   // ">> 3x" or "<<" in the corner while it runs
     bool debug_ = false, quit_ = false, upright_ = false, settings_changed_ = false;
     double fps_ = 0;
     std::string screenshot_;

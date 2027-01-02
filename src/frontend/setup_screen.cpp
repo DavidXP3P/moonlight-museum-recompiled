@@ -21,6 +21,9 @@
 #include <windows.h>
 #include <commdlg.h>
 #endif
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 
 namespace mmr {
 namespace {
@@ -58,7 +61,37 @@ bool have(const char* tool) {
 
 std::filesystem::path browse_for_file(const std::string& title, const std::string& filter_name,
                                       const std::vector<std::string>& extensions) {
-#ifdef _WIN32
+#if defined(__ANDROID__)
+    // Android's file picker (MoonlightActivity.pickFile): RecompLauncher offers the player's copy
+    // there.  The file is copied into the app's own folder and that path comes back.
+    (void)filter_name;
+    (void)extensions;
+    auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    std::filesystem::path out;
+    if (!env || !activity) return out;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = cls ? env->GetStaticMethodID(cls, "pickFile", "(Ljava/lang/String;)Ljava/lang/String;") : nullptr;
+    if (m) {
+        jstring jtitle = env->NewStringUTF(title.c_str());
+        auto picked = static_cast<jstring>(env->CallStaticObjectMethod(cls, m, jtitle));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            picked = nullptr;
+        }
+        if (picked) {
+            if (const char* c = env->GetStringUTFChars(picked, nullptr)) {
+                out = utf8_path(c);
+                env->ReleaseStringUTFChars(picked, c);
+            }
+            env->DeleteLocalRef(picked);
+        }
+        env->DeleteLocalRef(jtitle);
+    }
+    if (cls) env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return out;
+#elif defined(_WIN32)
     std::wstring filter;
     auto widen = [](const std::string& s) { return std::wstring(s.begin(), s.end()); };
     filter += widen(filter_name);
@@ -141,8 +174,33 @@ SetupChoice run_setup(Sdl2Platform& platform, const std::string& problem, bool s
         }
     };
 
+    // Touch screens: a tap on the lines chooses a file; in the second step the last line plays in
+    // Japanese, and the back button goes back.
+    int japanese_line = -1;
     while (!choice.done) {
         std::vector<SetupLine> lines{{"Moonlight Museum Recompiled", kTitle}, {"", kText}};
+#ifdef __ANDROID__
+        if (step == 0) {
+            if (!problem.empty()) lines.push_back({problem, kBad});
+            lines.push_back({"Tap here to choose your", kText});
+            lines.push_back({"Kaze no Klonoa ROM", kText});
+            lines.push_back({"(.ws or .zip - the Japanese cartridge)", kDim});
+        } else {
+            lines.push_back({"ROM: " + shown_name(choice.rom), kGood});
+            if (!note.empty()) lines.push_back({"Note: " + note, kWarn});
+            lines.push_back({"", kText});
+            lines.push_back({"Tap here to choose a translation patch", kText});
+            lines.push_back({"(.ips .bps .ups or .zip - e.g. Moonlight Museum 1.1)", kDim});
+            lines.push_back({"", kText});
+            japanese_line = int(lines.size());
+            lines.push_back({"Or tap here to play in Japanese", kGood});
+        }
+        lines.push_back({"", kText});
+        lines.push_back({message, message_color});
+        const SetupEvent e = platform.setup_frame(lines);
+        SetupKey key = e.key;
+        if (key == SetupKey::Tap) key = step == 1 && e.line == japanese_line ? SetupKey::Space : SetupKey::Enter;
+#else
         if (step == 0) {
             if (!problem.empty()) lines.push_back({problem, kBad});
             lines.push_back({"Drop your Kaze no Klonoa ROM on this window", kText});
@@ -162,7 +220,10 @@ SetupChoice run_setup(Sdl2Platform& platform, const std::string& problem, bool s
         lines.push_back({message, message_color});
 
         const SetupEvent e = platform.setup_frame(lines);
-        switch (e.key) {
+        const SetupKey key = e.key == SetupKey::Tap ? SetupKey::Enter : e.key;
+#endif
+        (void)japanese_line;
+        switch (key) {
             case SetupKey::Quit: return {};
             case SetupKey::Drop:
                 if (step == 0) take_rom(utf8_path(e.path));
@@ -173,7 +234,11 @@ SetupChoice run_setup(Sdl2Platform& platform, const std::string& problem, bool s
                     ? browse_for_file("Kaze no Klonoa ROM", "WonderSwan ROM", {".ws", ".wsc", ".zip"})
                     : browse_for_file("Translation patch", "Patch", {".ips", ".bps", ".ups", ".zip"});
                 if (picked.empty()) {
+#ifdef __ANDROID__
+                    message = "No file chosen";
+#else
                     message = "No file chosen - you can also drop it on the window";
+#endif
                     message_color = kWarn;
                 } else if (step == 0) {
                     take_rom(picked);

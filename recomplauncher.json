@@ -54,12 +54,13 @@
     "args": [
       "--game={input:game}",
       "--patch={input:patch}"
-    ]
+    ],
+    "opens": "game"
   },
   "saves": [
-    "{data}/saves",
-    "{data}/settings.ini"
+    "{data}/saves"
   ],
+  "android_saves_shared": true,
   "folders": {
     "logs": [
       {
@@ -78,5 +79,773 @@
     "linux": {
       "glibc": "2.35"
     }
-  }
+  },
+  "config": [
+    {
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/settings.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "window",
+      "label": "Window",
+      "group": "Display",
+      "help": "Fullscreen fills the screen. Windowed uses Window size.",
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "video/fullscreen": "0"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "video/fullscreen": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fullscreen": "0"
+      }
+    },
+    {
+      "id": "window_size",
+      "label": "Window size",
+      "group": "Display",
+      "help": "Times the handheld's 224 x 144 pixels.",
+      "slider": {
+        "key": "video/window_scale",
+        "min": 1,
+        "max": 8,
+        "step": 1,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "video/window_scale": "4",
+        "video/fullscreen": "0"
+      },
+      "when": {
+        "video/fullscreen": "0"
+      }
+    },
+    {
+      "id": "scale",
+      "label": "Scaling",
+      "group": "Display",
+      "help": "Integer keeps every pixel the same size. Stretch fills the window.",
+      "choices": [
+        {
+          "label": "Fit",
+          "set": {
+            "video/scale": "Fit"
+          }
+        },
+        {
+          "label": "Integer",
+          "set": {
+            "video/scale": "Integer"
+          }
+        },
+        {
+          "label": "Stretch",
+          "set": {
+            "video/scale": "Stretch"
+          }
+        }
+      ],
+      "defaults": {
+        "video/scale": "Fit"
+      }
+    },
+    {
+      "id": "wide_view",
+      "label": "Wide stage view",
+      "group": "Display",
+      "help": "More of the stage at the sides of a wide window.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "video/wide_view": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "video/wide_view": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "video/wide_view": "0"
+      }
+    },
+    {
+      "id": "background",
+      "label": "Beside the picture",
+      "group": "Display",
+      "help": "What fills the space next to the handheld's screen.",
+      "choices": [
+        {
+          "label": "Black",
+          "set": {
+            "video/background": "0"
+          }
+        },
+        {
+          "label": "Blur",
+          "set": {
+            "video/background": "1"
+          }
+        },
+        {
+          "label": "Night sky",
+          "set": {
+            "video/background": "3"
+          }
+        },
+        {
+          "label": "Dream stones",
+          "set": {
+            "video/background": "4"
+          }
+        },
+        {
+          "label": "Sea of clouds",
+          "set": {
+            "video/background": "5"
+          }
+        },
+        {
+          "label": "Moonlit sea",
+          "set": {
+            "video/background": "6"
+          }
+        },
+        {
+          "label": "Museum wall",
+          "set": {
+            "video/background": "7"
+          }
+        }
+      ],
+      "defaults": {
+        "video/background": "0"
+      }
+    },
+    {
+      "id": "sync",
+      "label": "Frame pacing",
+      "group": "Display",
+      "help": "Timer runs at the handheld's 75.47 Hz. VSync shows frames on your display's refresh.",
+      "choices": [
+        {
+          "label": "Timer",
+          "set": {
+            "video/sync": "0"
+          }
+        },
+        {
+          "label": "VSync",
+          "set": {
+            "video/sync": "1"
+          }
+        },
+        {
+          "label": "Lock to display",
+          "set": {
+            "video/sync": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/sync": "0"
+      }
+    },
+    {
+      "id": "shader",
+      "label": "Shader",
+      "group": "Look",
+      "help": "A look for the picture, from an LCD grid to an old TV.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/shader": "0"
+          }
+        },
+        {
+          "label": "LCD shadow",
+          "set": {
+            "video/shader": "1"
+          }
+        },
+        {
+          "label": "Dot matrix",
+          "set": {
+            "video/shader": "2"
+          }
+        },
+        {
+          "label": "Moonlight",
+          "set": {
+            "video/shader": "12"
+          }
+        },
+        {
+          "label": "CRT",
+          "set": {
+            "video/shader": "3"
+          }
+        },
+        {
+          "label": "Curved TV",
+          "set": {
+            "video/shader": "10"
+          }
+        },
+        {
+          "label": "VHS tape",
+          "set": {
+            "video/shader": "9"
+          }
+        },
+        {
+          "label": "Old film",
+          "set": {
+            "video/shader": "11"
+          }
+        },
+        {
+          "label": "Comic print",
+          "set": {
+            "video/shader": "13"
+          }
+        },
+        {
+          "label": "Pencil",
+          "set": {
+            "video/shader": "14"
+          }
+        },
+        {
+          "label": "Mosaic",
+          "set": {
+            "video/shader": "15"
+          }
+        },
+        {
+          "label": "Cross-stitch",
+          "set": {
+            "video/shader": "16"
+          }
+        },
+        {
+          "label": "Scale2x",
+          "set": {
+            "video/shader": "4"
+          }
+        },
+        {
+          "label": "Scale3x",
+          "set": {
+            "video/shader": "6"
+          }
+        },
+        {
+          "label": "Scale4x",
+          "set": {
+            "video/shader": "7"
+          }
+        },
+        {
+          "label": "xBR",
+          "set": {
+            "video/shader": "8"
+          }
+        },
+        {
+          "label": "Soft",
+          "set": {
+            "video/shader": "5"
+          }
+        }
+      ],
+      "defaults": {
+        "video/shader": "0"
+      }
+    },
+    {
+      "id": "palette",
+      "label": "LCD colours",
+      "group": "Look",
+      "help": "The tint of the screen.",
+      "choices": [
+        {
+          "label": "Grey",
+          "set": {
+            "video/palette": "0"
+          }
+        },
+        {
+          "label": "LCD green",
+          "set": {
+            "video/palette": "1"
+          }
+        },
+        {
+          "label": "Backlit blue",
+          "set": {
+            "video/palette": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/palette": "0"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Sound",
+      "help": "How loud the whole game is.",
+      "slider": {
+        "key": "audio/volume",
+        "min": 0,
+        "max": 100,
+        "step": 10,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "audio/volume": "100"
+      }
+    },
+    {
+      "id": "music",
+      "label": "Music",
+      "group": "Sound",
+      "help": "How loud the music is.",
+      "slider": {
+        "key": "audio/music_volume",
+        "min": 0,
+        "max": 100,
+        "step": 10,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "audio/music_volume": "100"
+      }
+    },
+    {
+      "id": "effects",
+      "label": "Effects",
+      "group": "Sound",
+      "help": "How loud jumps, hits and voices are.",
+      "slider": {
+        "key": "audio/effects_volume",
+        "min": 0,
+        "max": 100,
+        "step": 10,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "audio/effects_volume": "100"
+      }
+    },
+    {
+      "id": "rewind",
+      "label": "Rewind",
+      "group": "Controls",
+      "help": "How far back you can go by holding the rewind button.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/rewind_seconds": "0"
+          }
+        },
+        {
+          "label": "Up to 10 s",
+          "set": {
+            "input/rewind_seconds": "10"
+          }
+        },
+        {
+          "label": "Up to 20 s",
+          "set": {
+            "input/rewind_seconds": "20"
+          }
+        },
+        {
+          "label": "Up to 30 s",
+          "set": {
+            "input/rewind_seconds": "30"
+          }
+        },
+        {
+          "label": "Up to 60 s",
+          "set": {
+            "input/rewind_seconds": "60"
+          }
+        }
+      ],
+      "defaults": {
+        "input/rewind_seconds": "20"
+      }
+    },
+    {
+      "id": "fast_speed",
+      "label": "Fast forward",
+      "group": "Controls",
+      "help": "How much faster the game runs while fast forward is on.",
+      "choices": [
+        {
+          "label": "2x",
+          "set": {
+            "input/fast_speed": "2"
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "input/fast_speed": "3"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "input/fast_speed": "4"
+          }
+        },
+        {
+          "label": "6x",
+          "set": {
+            "input/fast_speed": "6"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "input/fast_speed": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "input/fast_speed": "3"
+      }
+    },
+    {
+      "id": "fast_toggle",
+      "label": "Fast forward button",
+      "group": "Controls",
+      "help": "Hold it, or press once to switch it on and again to switch it off.",
+      "choices": [
+        {
+          "label": "Hold",
+          "set": {
+            "input/fast_toggle": "0"
+          }
+        },
+        {
+          "label": "Switches",
+          "set": {
+            "input/fast_toggle": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "input/fast_toggle": "0"
+      }
+    },
+    {
+      "id": "rumble",
+      "label": "Rumble",
+      "group": "Controls",
+      "help": "The controller shakes on hits, doors and goals.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "input/rumble": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "input/rumble": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "input/rumble": "1"
+      }
+    },
+    {
+      "id": "keys",
+      "label": "Keyboard",
+      "group": "Controls",
+      "bindings": {
+        "separator": ",",
+        "max": 2,
+        "names": {
+          "Shift": "Left Shift",
+          "Ctrl": "Left Ctrl",
+          "Alt": "Left Alt"
+        },
+        "actions": [
+          {
+            "label": "Up",
+            "key": "keys/up"
+          },
+          {
+            "label": "Down",
+            "key": "keys/down"
+          },
+          {
+            "label": "Left",
+            "key": "keys/left"
+          },
+          {
+            "label": "Right",
+            "key": "keys/right"
+          },
+          {
+            "label": "Jump (A)",
+            "key": "keys/a"
+          },
+          {
+            "label": "Wind (B)",
+            "key": "keys/b"
+          },
+          {
+            "label": "Start",
+            "key": "keys/start"
+          },
+          {
+            "label": "Menu",
+            "key": "keys/menu"
+          },
+          {
+            "label": "Rewind",
+            "key": "keys/rewind"
+          },
+          {
+            "label": "Fast forward",
+            "key": "keys/fast_forward"
+          },
+          {
+            "label": "Save state",
+            "key": "keys/save_state"
+          },
+          {
+            "label": "Load state",
+            "key": "keys/load_state"
+          }
+        ]
+      },
+      "defaults": {
+        "keys/up": "Up,W",
+        "keys/down": "Down,S",
+        "keys/left": "Left,A",
+        "keys/right": "Right,D",
+        "keys/a": "X,K",
+        "keys/b": "Z,Space",
+        "keys/start": "Return",
+        "keys/menu": "Escape,F10",
+        "keys/rewind": "Backspace",
+        "keys/fast_forward": "Tab",
+        "keys/save_state": "F5",
+        "keys/load_state": "F9"
+      }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "English needs the translation patch, picked on the game's page.",
+      "choices": [
+        {
+          "label": "English",
+          "set": {
+            "game/use_patch": "1"
+          }
+        },
+        {
+          "label": "Japanese",
+          "set": {
+            "game/use_patch": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "game/use_patch": "1"
+      }
+    },
+    {
+      "id": "discord",
+      "label": "Show on Discord",
+      "group": "Game",
+      "help": "Your Discord profile shows the stage you are playing.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "game/discord": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "game/discord": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "game/discord": "0"
+      }
+    }
+  ],
+  "achievements": [
+    {
+      "id": 1,
+      "title": "First Breeze",
+      "description": "Clear Vision 1-1",
+      "points": 5,
+      "type": "progression",
+      "event": "clear_1_1",
+      "icon": "flag"
+    },
+    {
+      "id": 2,
+      "title": "Vision 1 Cleared",
+      "description": "Clear all six stages of Vision 1",
+      "points": 10,
+      "type": "progression",
+      "event": "vision_1_done",
+      "icon": "map"
+    },
+    {
+      "id": 3,
+      "title": "Vision 2 Cleared",
+      "description": "Clear all six stages of Vision 2",
+      "points": 10,
+      "type": "progression",
+      "event": "vision_2_done",
+      "icon": "map"
+    },
+    {
+      "id": 4,
+      "title": "Vision 3 Cleared",
+      "description": "Clear all six stages of Vision 3",
+      "points": 10,
+      "type": "progression",
+      "event": "vision_3_done",
+      "icon": "map"
+    },
+    {
+      "id": 5,
+      "title": "Vision 4 Cleared",
+      "description": "Clear all six stages of Vision 4",
+      "points": 25,
+      "type": "progression",
+      "event": "vision_4_done",
+      "icon": "map"
+    },
+    {
+      "id": 6,
+      "title": "Moonlight Museum",
+      "description": "Clear Vision 5 and see the ending",
+      "points": 50,
+      "type": "win",
+      "event": "vision_5_done",
+      "icon": "moon:gold"
+    },
+    {
+      "id": 7,
+      "title": "Stone Collector",
+      "description": "Collect all 30 dream stones in one stage",
+      "points": 10,
+      "event": "stones_stage",
+      "icon": "gem"
+    },
+    {
+      "id": 8,
+      "title": "Vision 1 Treasure",
+      "description": "Collect all 180 dream stones in Vision 1",
+      "points": 25,
+      "event": "stones_vision_1",
+      "icon": "gem:purple"
+    },
+    {
+      "id": 9,
+      "title": "Vision 2 Treasure",
+      "description": "Collect all 180 dream stones in Vision 2",
+      "points": 25,
+      "event": "stones_vision_2",
+      "icon": "gem:purple"
+    },
+    {
+      "id": 10,
+      "title": "Vision 3 Treasure",
+      "description": "Collect all 180 dream stones in Vision 3",
+      "points": 25,
+      "event": "stones_vision_3",
+      "icon": "gem:purple"
+    },
+    {
+      "id": 11,
+      "title": "Vision 4 Treasure",
+      "description": "Collect all 180 dream stones in Vision 4",
+      "points": 25,
+      "event": "stones_vision_4",
+      "icon": "gem:purple"
+    },
+    {
+      "id": 12,
+      "title": "Vision 5 Treasure",
+      "description": "Collect all 180 dream stones in Vision 5",
+      "points": 25,
+      "event": "stones_vision_5",
+      "icon": "gem:purple"
+    },
+    {
+      "id": 13,
+      "title": "Beyond the Visions",
+      "description": "Clear an EX stage",
+      "points": 10,
+      "event": "ex_stage",
+      "icon": "bolt"
+    },
+    {
+      "id": 14,
+      "title": "EX Expert",
+      "description": "Clear EX stages 6-1 to 6-5",
+      "points": 25,
+      "event": "ex_all",
+      "icon": "medal"
+    },
+    {
+      "id": 15,
+      "title": "The Final Vision",
+      "description": "Clear EX stage 6-6",
+      "points": 50,
+      "event": "ex_6_6",
+      "icon": "trophy:gold"
+    },
+    {
+      "id": 16,
+      "title": "Untouchable",
+      "description": "Clear a stage without losing a heart",
+      "points": 10,
+      "bonus": true,
+      "event": "no_damage_stage",
+      "icon": "heart:red"
+    }
+  ]
 }

@@ -1,0 +1,6 @@
+Recomp Achievements SDK v1.2.0 (github.com/elripalda/RecompAchievements, tag v1.2.0).
+Only the Recomp Achievements part is built here (no RetroAchievements part: the game has its own
+rcheevos client); rl_ra.c is kept because rl_achievements.c calls its stubs.  Memory rules use the
+game's own third_party/rcheevos.
+One change in src/rl_achievements.c: with RL_ACH_RCHEEVOS_VALUE_PEEK (set by CMakeLists.txt) the
+memory rules use a peek that returns the value, as rcheevos 12.5 expects.

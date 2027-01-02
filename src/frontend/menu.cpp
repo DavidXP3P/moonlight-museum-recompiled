@@ -247,11 +247,13 @@ std::vector<Menu::Item> Menu::items(const Settings& s) const {
             break;
 
         case Page::Display:
+#ifndef __ANDROID__
             out.push_back(toggle("Fullscreen", s, &Settings::fullscreen, "Fill the whole screen (also F11)", Command::ApplyVideo));
             out.push_back(choice("Window size", std::to_string(s.window_scale) + "x", "Times the handheld's 224 x 144 pixels",
                                  [](Settings& x, int d) { x.window_scale = std::clamp(x.window_scale + d, 1, 8); return Command::ApplyVideo; }));
             out.push_back(cycle("Window shape", aspect_name(s.aspect), "From the handheld's shape up to 32:9",
                                 [](Settings& x) -> int& { return x.aspect; }, kAspectCount, Command::ApplyVideo));
+#endif
             out.push_back(choice("Scaling", scale_mode_name(s.scale), scale_help(s.scale),
                                  [](Settings& x, int d) {
                                      x.scale = ScaleMode((int(x.scale) + d + kScaleModeCount) % kScaleModeCount);
@@ -337,9 +339,42 @@ std::vector<Menu::Item> Menu::items(const Settings& s) const {
             out.push_back(slider("Rumble strength", s, &Settings::rumble_strength, "How strongly the controller shakes"));
             out.push_back(slider("Stick dead zone", s, &Settings::stick_dead_zone, "How far to push the stick before Klonoa moves", 5,
                                  nullptr, 80, 10));
+            out.push_back(header("Rewind and fast forward"));
+        {
+            // The buttons, as bound: "Backspace / LB".
+            auto bound = [&](Action a) {
+                std::string k = key_names(s.keys[std::size_t(a)]);
+                if (s.pad[std::size_t(a)] != SDL_CONTROLLER_BUTTON_INVALID) k += " / " + pad_button_name(s.pad[std::size_t(a)], pad_style_);
+                return k;
+            };
+            out.push_back(choice("Rewind", s.rewind_seconds ? "Up to " + std::to_string(s.rewind_seconds) + " s" : "Off",
+                                 s.rewind_seconds ? "Hold " + bound(Action::Rewind) + " to go back in time" : "Rewind is off",
+                                 [](Settings& x, int d) {
+                                     int i = 0;
+                                     while (i < 4 && kRewindChoices[i] < x.rewind_seconds) ++i;
+                                     x.rewind_seconds = kRewindChoices[std::clamp(i + d, 0, 4)];
+                                     return Command::None;
+                                 }));
+            out.push_back(choice("Fast forward", std::to_string(s.fast_speed) + "x",
+                                 (s.fast_toggle ? "Press " : "Hold ") + bound(Action::FastForward) + " to play this much faster",
+                                 [](Settings& x, int d) {
+                                     int i = 0;
+                                     while (i < 4 && kFastChoices[i] < x.fast_speed) ++i;
+                                     x.fast_speed = kFastChoices[std::clamp(i + d, 0, 4)];
+                                     return Command::None;
+                                 }));
+            out.push_back(toggle("Fast forward button", s, &Settings::fast_toggle,
+                                 s.fast_toggle ? "One press on, the next one off" : "Fast only while you hold it", Command::None,
+                                 "Switches", "Hold"));
+        }
+            if (SDL_GetNumTouchDevices() > 0) {
+                out.push_back(header("Touch screen"));
+                out.push_back(toggle("On-screen buttons", s, &Settings::touch_controls, "Shown while you play by touch"));
+                out.push_back(slider("Button size", s, &Settings::touch_size, "How big the on-screen buttons are", 10, nullptr, 130, 80));
+            }
             out.push_back(header("Buttons"));
             out.push_back(link("Keyboard keys", Page::Keys, "Your own keys, two for each action"));
-            out.push_back(link("Controller buttons", Page::Pad, "Your own buttons, also for save and load state"));
+            out.push_back(link("Controller buttons", Page::Pad, "Your own buttons, also for rewind and save states"));
             out.push_back(choice("Select in menus with", pad_button_name(s.menu_swap ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A, pad_style_),
                                  "The other button goes back; the game stays as it is",
                                  [](Settings& x, int) { x.menu_swap = !x.menu_swap; return Command::None; }));
@@ -381,9 +416,11 @@ std::vector<Menu::Item> Menu::items(const Settings& s) const {
                 return Command::None;
             }));
             out.push_back(info("Running now", patch_info_.empty() ? "Japanese" : patch_info_));
+#ifndef __ANDROID__
             out.push_back(header("Discord"));
             out.push_back(toggle("Show on Discord", s, &Settings::discord, "Your profile shows the stage you are playing"));
             out.push_back(info("Status", discord_status_));
+#endif
             break;
         }
 

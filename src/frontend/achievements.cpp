@@ -1,7 +1,5 @@
 #include "achievements.hpp"
 
-#include <curl/curl.h>
-
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -10,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "http.hpp"
 #include "rc_client.h"
 #include "rc_consoles.h"
 
@@ -25,10 +24,6 @@ constexpr std::uint32_t kSaveRamBase = 0x10000;
 // hardcore unlocks with a program it does not know.  It is shown as a notice, not in the list.
 constexpr std::uint32_t kWarningId = 101000001;
 
-std::size_t append(char* data, std::size_t size, std::size_t count, void* out) {
-    static_cast<std::string*>(out)->append(data, size * count);
-    return size * count;
-}
 
 // The overlay font is ASCII: the usual typographic characters become their plain ones.
 std::string plain(const char* utf8) {
@@ -75,7 +70,7 @@ Achievements::Achievements(Settings& settings, std::function<std::span<const std
     rc_client_get_user_agent_clause(client_, clause, sizeof clause);
     user_agent_ = std::string(kProgram) + " " + clause;
     if (!fake_) {
-        curl_global_init(CURL_GLOBAL_DEFAULT);
+        Http::global_init();
         thread_ = std::thread(&Achievements::worker, this);
     }
 }
@@ -88,7 +83,7 @@ Achievements::~Achievements() {
     wake_.notify_all();
     if (thread_.joinable()) thread_.join();
     rc_client_destroy(client_);
-    if (!fake_) curl_global_cleanup();
+    if (!fake_) Http::global_cleanup();
 }
 
 // ------------------------------------------------------------------ network --
@@ -112,7 +107,7 @@ void Achievements::server_call(const rc_api_request_t* request,
 }
 
 void Achievements::worker() {
-    CURL* curl = curl_easy_init();
+    Http http;
     for (;;) {
         Request r;
         Badge badge;
@@ -129,71 +124,34 @@ void Achievements::worker() {
             }
         }
         if (!badge.name.empty()) {
-            load_badge(badge, curl);
+            load_badge(badge, &http);
             continue;
         }
         Done d{r, 0, {}};
-        if (curl) {
-            curl_easy_reset(curl);
-            curl_easy_setopt(curl, CURLOPT_URL, r.url.c_str());
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, user_agent_.c_str());
-            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-#ifdef _WIN32
-            curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, long(CURLSSLOPT_NATIVE_CA));   // Windows' certificate store
-#endif
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, append);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &d.body);
-            curl_slist* headers = nullptr;
-            if (!r.post.empty()) {
-                curl_easy_setopt(curl, CURLOPT_POSTFIELDS, r.post.c_str());
-                const std::string type = "Content-Type: " +
-                                         (r.content_type.empty() ? std::string("application/x-www-form-urlencoded") : r.content_type);
-                headers = curl_slist_append(headers, type.c_str());
-                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-            }
-            if (curl_easy_perform(curl) == CURLE_OK) {
-                long code = 0;
-                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-                d.status = int(code);
-            } else {
-                d.status = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
-                d.body.clear();
-            }
-            curl_slist_free_all(headers);
+        auto answer = http.request(r.url, user_agent_, r.post, r.content_type, 30);
+        if (answer.ok) {
+            d.status = int(answer.code);
+            d.body = std::move(answer.body);
         } else {
-            d.status = RC_API_SERVER_RESPONSE_CLIENT_ERROR;
+            d.status = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
         }
         std::lock_guard lock(mutex_);
         done_.push_back(std::move(d));
     }
-    if (curl) curl_easy_cleanup(curl);
 }
 
 // An icon from the cache folder, or from the server and then into the folder.
-void Achievements::load_badge(const Badge& badge, void* handle) {
+void Achievements::load_badge(const Badge& badge, Http* http) {
     const auto file = cache_.empty() ? std::filesystem::path() : cache_ / "badges" / (badge.name + ".png");
     Image image;
     if (!file.empty()) {
         std::ifstream f(file, std::ios::binary);
         if (f) read_png(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(f), {}), image);
     }
-    if (image.rgba.empty() && handle && (badge.url.rfind("https://", 0) == 0 || local_host(badge.url))) {
-        CURL* curl = static_cast<CURL*>(handle);
-        std::string body;
-        curl_easy_reset(curl);
-        curl_easy_setopt(curl, CURLOPT_URL, badge.url.c_str());
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, user_agent_.c_str());
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 8L);
-        curl_easy_setopt(curl, CURLOPT_MAXFILESIZE, kMaxBadge);
-#ifdef _WIN32
-        curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, long(CURLSSLOPT_NATIVE_CA));
-#endif
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, append);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-        long code = 0;
-        if (curl_easy_perform(curl) == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-        if (code == 200 && read_png(std::vector<std::uint8_t>(body.begin(), body.end()), image) && !file.empty()) {
+    if (image.rgba.empty() && http && (badge.url.rfind("https://", 0) == 0 || local_host(badge.url))) {
+        const auto answer = http->request(badge.url, user_agent_, {}, {}, 8, long(kMaxBadge));
+        const auto& body = answer.body;
+        if (answer.ok && answer.code == 200 && read_png(std::vector<std::uint8_t>(body.begin(), body.end()), image) && !file.empty()) {
             std::error_code ec;
             std::filesystem::create_directories(file.parent_path(), ec);
             std::ofstream(file, std::ios::binary).write(body.data(), std::streamsize(body.size()));

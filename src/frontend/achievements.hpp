@@ -112,7 +112,7 @@ private:
     static void on_login(int result, const char* error, rc_client_t* c, void* userdata);
     static void on_load(int result, const char* error, rc_client_t* c, void* userdata);
     void worker();
-    void load_badge(const Badge& badge, void* curl);
+    void load_badge(const Badge& badge, class Http* http);
     void queue_badges();
     void load_game();
     void toast(std::string title, std::string text, std::string badge = {});

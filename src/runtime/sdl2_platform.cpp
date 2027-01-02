@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <tuple>
 
 #include "../formats/game_state.hpp"
 #include "../formats/objects.hpp"
@@ -20,7 +21,7 @@ namespace mmr {
 namespace {
 constexpr std::uint16_t kActionBits[kActionCount] = {fmt::input::Up, fmt::input::Down, fmt::input::Left,
                                                      fmt::input::Right, fmt::input::A, fmt::input::B,
-                                                     fmt::input::Start, 0, 0, 0};
+                                                     fmt::input::Start, 0, 0, 0, 0, 0};
 
 std::runtime_error sdl_error(const char* what) { return std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
 }  // namespace
@@ -70,11 +71,23 @@ std::vector<std::string> wrap(const std::string& text, int cols) {
 }  // namespace
 
 Sdl2Platform::Sdl2Platform(Settings& settings) : settings_(settings) {
+#ifdef __ANDROID__
+    // The phone turns freely: upright stages fill a phone held upright, as on the handheld.  The
+    // back button opens the menu instead of leaving; touches are read as fingers (the menu also
+    // gets them as mouse clicks).
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0) throw sdl_error("SDL_Init");
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     const int scale = std::clamp(settings_.window_scale, 1, 8);
+#ifdef __ANDROID__
+    const Uint32 flags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE;   // no status or navigation bar
+#else
+    const Uint32 flags = SDL_WINDOW_RESIZABLE;
+#endif
     window_ = SDL_CreateWindow("Moonlight Museum Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                               kLcdWidth * scale, kLcdHeight * scale, SDL_WINDOW_RESIZABLE);
+                               kLcdWidth * scale, kLcdHeight * scale, flags);
     // No vsync: the main loop paces at 75.47 Hz, which a 60 Hz display would otherwise slow down.
     if (window_) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
     if (window_ && !renderer_) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
@@ -90,6 +103,9 @@ Sdl2Platform::Sdl2Platform(Settings& settings) : settings_(settings) {
         throw e;
     }
     open_controllers();
+#ifdef __ANDROID__
+    touch_mode_ = settings_.touch_controls && pads_.empty();
+#endif
     apply_video();
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) open_audio();
@@ -163,6 +179,9 @@ void Sdl2Platform::create_font() {
 }
 
 void Sdl2Platform::apply_video() {
+#ifdef __ANDROID__
+    return;                                      // the whole screen, always
+#endif
     SDL_SetWindowFullscreen(window_, settings_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     if (!settings_.fullscreen && !(SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED)) {
         const int scale = std::clamp(settings_.window_scale, 1, 8);
@@ -192,6 +211,13 @@ void Sdl2Platform::rumble(float low, float high, int ms) {
 void Sdl2Platform::set_upright(bool upright) {
     if (upright == upright_) return;
     upright_ = upright;
+#ifdef __ANDROID__
+    // The handheld is turned here too: say so while the phone is held the other way.
+    int w = 0, h = 0;
+    SDL_GetRendererOutputSize(renderer_, &w, &h);
+    if (upright && w > h) toast("Upright stage", "Turn your phone upright");
+    else if (!upright && h > w) toast("Sideways again", "Turn your phone sideways");
+#endif
     filter_.reset();
     apply_video();
 }
@@ -320,14 +346,22 @@ void Sdl2Platform::menu_direction(int dir) {
 }
 
 void Sdl2Platform::menu_pad_repeat() {
-    if (!pad_) return;
-    auto b = [&](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(pad_, x) != 0; };
+    const unsigned t = touch_mode_ ? touch_.held() : 0;
+    if (!pad_ && !t) {
+        menu_dir_ = menu_dir_ == 4 ? 4 : -1;
+        return;
+    }
+    auto b = [&](SDL_GameControllerButton x) { return pad_ && SDL_GameControllerGetButton(pad_, x) != 0; };
     int dir = -1;
-    if (b(SDL_CONTROLLER_BUTTON_DPAD_UP)) dir = 0;
+    if (t & touch_bit(TouchButton::Up)) dir = 0;
+    else if (t & touch_bit(TouchButton::Down)) dir = 1;
+    else if (t & touch_bit(TouchButton::Left)) dir = 2;
+    else if (t & touch_bit(TouchButton::Right)) dir = 3;
+    else if (b(SDL_CONTROLLER_BUTTON_DPAD_UP)) dir = 0;
     else if (b(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) dir = 1;
     else if (b(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) dir = 2;
     else if (b(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) dir = 3;
-    else {
+    else if (pad_) {
         const int ax = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTX);
         const int ay = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTY);
         const int far_out = std::max(20000, Stick::kFull * settings_.stick_dead_zone / 100);
@@ -447,7 +481,7 @@ void Sdl2Platform::menu_event(const SDL_Event& e) {
                 if (!e.key.repeat) run(menu_.accept(settings_));
                 begin_typing();
                 break;
-            case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_F10:
+            case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_F10: case SDL_SCANCODE_AC_BACK:
                 if (!e.key.repeat) run(menu_.back());
                 break;
             case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: menu_.tab(-1); settings_changed_ = true; break;
@@ -478,6 +512,18 @@ PlatformInput Sdl2Platform::poll_input() {
         if (e.type == SDL_QUIT) quit_ = true;
         if (e.type == SDL_DROPFILE) SDL_free(e.drop.file);
         controller_event(e);
+        touch_event(e);
+        // A controller or a key hides the on-screen buttons; the next touch brings them back.
+        if (e.type == SDL_CONTROLLERBUTTONDOWN || (e.type == SDL_KEYDOWN && e.key.keysym.scancode != SDL_SCANCODE_AC_BACK) ||
+            (e.type == SDL_CONTROLLERAXISMOTION && std::abs(int(e.caxis.value)) > Stick::kFull / 2))
+            touch_mode_ = false;
+        // Touches reach the menu as mouse clicks too, except those on the on-screen buttons.
+        if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION) &&
+            (e.type == SDL_MOUSEMOTION ? e.motion.which : e.button.which) == SDL_TOUCH_MOUSEID) {
+            const int mx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x;
+            const int my = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+            if (touch_mode_ && (touch_mouse_blocked_ || touch_.on_button(float(mx), float(my)))) continue;
+        }
         if (menu_.is_open()) {
             menu_event(e);
             continue;
@@ -485,7 +531,7 @@ PlatformInput Sdl2Platform::poll_input() {
         const auto& menu_keys = settings_.keys[std::size_t(Action::Menu)];
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             const SDL_Scancode code = e.key.keysym.scancode;
-            if (code == menu_keys[0] || code == menu_keys[1]) {
+            if (code == menu_keys[0] || code == menu_keys[1] || code == SDL_SCANCODE_AC_BACK) {
                 menu_.open();
                 pad_mode_ = false;
                 menu_dir_ = 4;
@@ -496,6 +542,9 @@ PlatformInput Sdl2Platform::poll_input() {
             } else if (code == settings_.keys[std::size_t(Action::LoadState)][0] ||
                        code == settings_.keys[std::size_t(Action::LoadState)][1]) {
                 pending_ = Menu::Command::LoadState;
+            } else if (code == settings_.keys[std::size_t(Action::FastForward)][0] ||
+                       code == settings_.keys[std::size_t(Action::FastForward)][1]) {
+                fast_on_ = !fast_on_;
             } else if (code == SDL_SCANCODE_F1) {
                 debug_ = !debug_;
             } else if (code == SDL_SCANCODE_F2) {
@@ -511,6 +560,8 @@ PlatformInput Sdl2Platform::poll_input() {
             pending_ = Menu::Command::SaveState;
         } else if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == settings_.pad[std::size_t(Action::LoadState)]) {
             pending_ = Menu::Command::LoadState;
+        } else if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == settings_.pad[std::size_t(Action::FastForward)]) {
+            fast_on_ = !fast_on_;
         } else if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == settings_.pad[std::size_t(Action::Menu)]) {
             menu_.open();
             pad_mode_ = true;
@@ -535,10 +586,208 @@ PlatformInput Sdl2Platform::poll_input() {
         for (const SDL_Scancode c : settings_.keys[std::size_t(a)]) on |= c != SDL_SCANCODE_UNKNOWN && (k[c] || test_down_[std::size_t(c)]);
         if (on) held |= kActionBits[a];
     }
+    const unsigned touch = touch_mode_ ? touch_.held() : 0;
+    if (touch) {
+        static constexpr std::pair<TouchButton, std::uint16_t> kTouchBits[] = {
+            {TouchButton::Up, fmt::input::Up}, {TouchButton::Down, fmt::input::Down}, {TouchButton::Left, fmt::input::Left},
+            {TouchButton::Right, fmt::input::Right}, {TouchButton::A, fmt::input::A}, {TouchButton::B, fmt::input::B},
+            {TouchButton::Start, fmt::input::Start}};
+        for (const auto& [t, bit] : kTouchBits)
+            if (touch & touch_bit(t)) held |= bit;
+    }
     held |= stick_.update(ax, ay, SDL_GetTicks(), settings_.stick_dead_zone);
-    const PlatformInput in{held, std::uint16_t(held & ~previous_)};
+    PlatformInput in{held, std::uint16_t(held & ~previous_)};
     previous_ = held;
+    auto down = [&](Action a) {
+        bool on = button(settings_.pad[std::size_t(a)]);
+        for (const SDL_Scancode c : settings_.keys[std::size_t(a)]) on |= c != SDL_SCANCODE_UNKNOWN && (k[c] || test_down_[std::size_t(c)]);
+        return on;
+    };
+    in.rewind = settings_.rewind_seconds > 0 && (down(Action::Rewind) || (touch & touch_bit(TouchButton::Rewind)));
+    in.fast = settings_.fast_toggle ? fast_on_ : down(Action::FastForward) || (touch & touch_bit(TouchButton::Fast));
+    if (!settings_.fast_toggle) fast_on_ = false;
     return in;
+}
+
+// Fingers on the on-screen buttons (touch_controls.hpp).  Presses act at once: A, B and Start in
+// the menu, the menu button anywhere, fast forward switched on or off; held buttons are read in
+// poll_input and menu_pad_repeat.
+void Sdl2Platform::touch_event(const SDL_Event& e) {
+    if (e.type != SDL_FINGERDOWN && e.type != SDL_FINGERMOTION && e.type != SDL_FINGERUP) return;
+    const auto id = std::int64_t(e.tfinger.fingerId);
+    if (e.type == SDL_FINGERUP) {
+        touch_.finger_up(id);
+        if (SDL_GetNumTouchFingers(e.tfinger.touchId) <= 1) touch_mouse_blocked_ = false;
+        return;
+    }
+    if (!settings_.touch_controls) return;
+    int w = 0, h = 0;
+    SDL_GetRendererOutputSize(renderer_, &w, &h);
+    const float x = e.tfinger.x * float(w), y = e.tfinger.y * float(h);
+    if (e.type == SDL_FINGERDOWN && !touch_mode_) {
+        touch_mode_ = true;                      // the first touch only brings the buttons back
+        return;
+    }
+    if (e.type == SDL_FINGERDOWN && touch_.on_button(x, y)) touch_mouse_blocked_ = true;
+    const unsigned pressed = e.type == SDL_FINGERDOWN ? touch_.finger_down(id, x, y) : touch_.finger_move(id, x, y);
+    auto on = [&](TouchButton b) { return (pressed & touch_bit(b)) != 0; };
+    if (menu_.is_open()) {
+        if (menu_.editing() || menu_.capturing()) {
+            if (on(TouchButton::Menu) || on(TouchButton::B)) {
+                if (menu_.editing()) menu_.edit_cancel();
+                else menu_.cancel_capture();
+                SDL_StopTextInput();
+            }
+            return;
+        }
+        if (on(TouchButton::A)) {
+            run(menu_.accept(settings_));
+            begin_typing();
+        }
+        if (on(TouchButton::B) || on(TouchButton::Menu)) run(menu_.back());
+        if (on(TouchButton::Start)) {
+            menu_.close();
+            run(Menu::Command::Close);
+        }
+        return;
+    }
+    if (on(TouchButton::Menu)) {
+        menu_.open();
+        pad_mode_ = true;
+        menu_dir_ = 4;
+        touch_.release_all();
+        if (audio_) SDL_PauseAudioDevice(audio_, 1);
+    }
+    if (on(TouchButton::Fast)) fast_on_ = !fast_on_;
+}
+
+namespace {
+// The on-screen buttons are drawn like the menu: a night-sky face in a gold rim, Klonoa's cap blue
+// while pressed, gold lettering.  Shapes are rounded rectangles (a circle is a fully rounded
+// square) built from triangles, so they stay smooth at any size.
+struct Shape {
+    float x, y, w, h, radius;
+};
+std::vector<SDL_FPoint> outline(const Shape& s, float inset) {
+    const float r = std::max(0.f, std::min(s.radius, std::min(s.w, s.h) / 2) - inset);
+    const float x0 = s.x + inset + r, x1 = s.x + s.w - inset - r, y0 = s.y + inset + r, y1 = s.y + s.h - inset - r;
+    constexpr int kArc = 12;
+    std::vector<SDL_FPoint> out;
+    const float cx[4] = {x1, x0, x0, x1}, cy[4] = {y0, y0, y1, y1};
+    for (int c = 0; c < 4; ++c)                          // upper right, upper left, lower left, lower right
+        for (int i = 0; i <= kArc; ++i) {
+            const float a = (float(c) + float(i) / kArc) * 1.5707963f;
+            out.push_back({cx[c] + r * std::cos(a), cy[c] - r * std::sin(a)});
+        }
+    return out;
+}
+SDL_Color shade(SDL_Color top, SDL_Color bottom, const Shape& s, float y) {
+    return mix(top, bottom, std::clamp((y - s.y) / std::max(s.h, 1.f), 0.f, 1.f));
+}
+void fill_shape(SDL_Renderer* r, const Shape& s, float inset, SDL_Color top, SDL_Color bottom) {
+    const auto pts = outline(s, inset);
+    std::vector<SDL_Vertex> v;
+    std::vector<int> idx;
+    const float cy = s.y + s.h / 2;
+    v.push_back({{s.x + s.w / 2, cy}, shade(top, bottom, s, cy), {0, 0}});
+    for (const auto& p : pts) v.push_back({p, shade(top, bottom, s, p.y), {0, 0}});
+    const int n = int(pts.size());
+    for (int i = 0; i < n; ++i) {
+        idx.push_back(0);
+        idx.push_back(1 + i);
+        idx.push_back(1 + (i + 1) % n);
+    }
+    SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+}
+void ring_shape(SDL_Renderer* r, const Shape& s, float width, SDL_Color c) {
+    const auto out = outline(s, 0), in = outline(s, width);
+    std::vector<SDL_Vertex> v;
+    std::vector<int> idx;
+    const int n = int(out.size());
+    for (int i = 0; i < n; ++i) {
+        v.push_back({out[std::size_t(i)], c, {0, 0}});
+        v.push_back({in[std::size_t(i)], c, {0, 0}});
+    }
+    for (int i = 0; i < n; ++i) {
+        const int a = 2 * i, b = 2 * ((i + 1) % n);
+        idx.insert(idx.end(), {a, a + 1, b, b, a + 1, b + 1});
+    }
+    SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+}
+void triangle(SDL_Renderer* r, SDL_FPoint a, SDL_FPoint b, SDL_FPoint c, SDL_Color col) {
+    const SDL_Vertex v[3] = {{a, col, {0, 0}}, {b, col, {0, 0}}, {c, col, {0, 0}}};
+    SDL_RenderGeometry(r, nullptr, v, 3, nullptr, 0);
+}
+}  // namespace
+
+void Sdl2Platform::draw_touch() {
+    const unsigned held = touch_.held();
+    auto is = [&](TouchButton b) { return (held & touch_bit(b)) != 0; };
+    auto fade = [](SDL_Color c, int a) { return SDL_Color{c.r, c.g, c.b, std::uint8_t(a)}; };
+    constexpr int kFace = 215;                           // the game shows a little through the faces
+    const SDL_Color night_top = fade(kNightTop, kFace), night_bottom = fade(kNightBottom, kFace);
+    const SDL_Color cap_top = fade(kCapTop, 235), cap_bottom = fade(kCapBottom, 235), rim = fade(kGold, 235);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    // A button face: night, or cap blue while pressed, in a gold rim with a soft shadow below.
+    auto button = [&](const Shape& sh, bool on) {
+        const float edge = std::max(2.f, std::min(sh.w, sh.h) * 0.06f);
+        fill_shape(renderer_, {sh.x, sh.y + edge, sh.w, sh.h, sh.radius}, 0, {0, 0, 16, 90}, {0, 0, 16, 90});
+        ring_shape(renderer_, sh, edge, rim);
+        fill_shape(renderer_, sh, edge, on ? cap_top : night_top, on ? cap_bottom : night_bottom);
+        // A faint sheen along the top, as on the menu's panels.
+        fill_shape(renderer_, {sh.x + edge, sh.y + edge, sh.w - 2 * edge, sh.h * 0.45f, sh.radius}, edge * 0.5f,
+                   {255, 255, 255, std::uint8_t(on ? 46 : 26)}, {255, 255, 255, 0});
+    };
+    auto label = [&](const std::string& text, float cx, float cy, float height, bool on) {
+        const int sc = std::max(1, int(height / float(font::kCellH) + 0.5f));
+        const int tw = int(text.size()) * font::kCellW * sc;
+        draw_label(text, int(cx) - tw / 2, int(cy) - font::kCellH * sc / 2, sc, on ? kCream : kGold);
+    };
+
+    // The D-pad: a round base, the cross on it with gold arrows, a dream stone in the middle.
+    const auto& d = touch_.dpad();
+    const Shape base{d.x - d.r, d.y - d.r, 2 * d.r, 2 * d.r, d.r};
+    const float edge = std::max(2.f, d.r * 0.05f);
+    fill_shape(renderer_, {base.x, base.y + edge, base.w, base.h, base.radius}, 0, {0, 0, 16, 80}, {0, 0, 16, 80});
+    ring_shape(renderer_, base, edge, fade(kGold, 150));
+    fill_shape(renderer_, base, edge, fade(kNightTop, 150), fade(kNightBottom, 150));
+    const float arm = d.r * 0.42f, len = d.r * 0.8f;
+    struct Arm {
+        Shape shape;
+        TouchButton button;
+        float dx, dy;
+    };
+    const Arm arms[4] = {{{d.x - arm / 2, d.y - len, arm, len, arm * 0.3f}, TouchButton::Up, 0, -1},
+                         {{d.x - arm / 2, d.y, arm, len, arm * 0.3f}, TouchButton::Down, 0, 1},
+                         {{d.x - len, d.y - arm / 2, len, arm, arm * 0.3f}, TouchButton::Left, -1, 0},
+                         {{d.x, d.y - arm / 2, len, arm, arm * 0.3f}, TouchButton::Right, 1, 0}};
+    for (const auto& a : arms) {
+        ring_shape(renderer_, a.shape, edge, rim);
+        fill_shape(renderer_, a.shape, edge, is(a.button) ? cap_top : fade(kOff, 235), is(a.button) ? cap_bottom : night_bottom);
+    }
+    fill_shape(renderer_, {d.x - arm / 2 + edge, d.y - arm / 2 + edge, arm - 2 * edge, arm - 2 * edge, 0}, 0,
+               fade(mix(kOff, kNightBottom, 0.5f), 235), night_bottom);
+    for (const auto& a : arms) {
+        const float tip = len * 0.82f, back = len * 0.5f, half = arm * 0.2f;
+        const SDL_FPoint t{d.x + a.dx * tip, d.y + a.dy * tip};
+        const SDL_FPoint b1{d.x + a.dx * back - a.dy * half, d.y + a.dy * back - a.dx * half};
+        const SDL_FPoint b2{d.x + a.dx * back + a.dy * half, d.y + a.dy * back + a.dx * half};
+        triangle(renderer_, t, b1, b2, is(a.button) ? kCream : kGold);
+    }
+    draw_gem(int(d.x), int(d.y), std::max(3, int(arm * 0.28f)));
+
+    // A and B.
+    for (const auto& [c, b, text] : {std::tuple{touch_.a(), TouchButton::A, "A"}, std::tuple{touch_.b(), TouchButton::B, "B"}}) {
+        button({c.x - c.r, c.y - c.r, 2 * c.r, 2 * c.r, c.r}, is(b));
+        label(text, c.x, c.y, c.r * 0.75f, is(b));
+    }
+    // MENU, <<, >> and START; fast forward switched on stays lit.
+    for (int i = 0; i < TouchControls::kPills; ++i) {
+        const auto& p = touch_.pill(i);
+        const bool on = is(p.button) || (p.button == TouchButton::Fast && fast_on_);
+        button({p.x, p.y, p.w, p.h, p.h / 2}, on);
+        label(p.label, p.x + p.w / 2, p.y + p.h / 2, p.h * 0.42f, on);
+    }
 }
 
 bool Sdl2Platform::framed() const {
@@ -555,6 +804,8 @@ SDL_Rect Sdl2Platform::picture_rect() const {
     double s = std::min(double(w - wall) / pw, double(h - wall) / ph);
     if (settings_.scale == ScaleMode::Integer) s = std::max(1.0, std::floor(s));
     const int dw = int(pw * s), dh = int(ph * s);
+    // A phone held upright: the picture at the top, the on-screen buttons below it.
+    if (touch_mode_ && h > w) return {(w - dw) / 2, wall / 2, dw, dh};
     return {(w - dw) / 2, (h - dh) / 2, dw, dh};
 }
 
@@ -581,6 +832,8 @@ SetupEvent Sdl2Platform::setup_frame(const std::vector<SetupLine>& lines) {
     draw_moon(w - 24 * s, 22 * s, 11 * s, mix(kNightTop, kNightBottom, 22.f * float(s) / float(std::max(h, 1))));
     const int line_h = (font::kCellH + 2) * s;
     int y = (h - int(lines.size()) * line_h) / 2;
+    setup_top_ = y;
+    setup_line_h_ = line_h;
     for (const auto& l : lines) {
         const int x = (w - int(l.text.size()) * font::kCellW * s) / 2;
         draw_label(l.text, x, y, s, l.color);
@@ -624,13 +877,19 @@ SetupEvent Sdl2Platform::setup_frame(const std::vector<SetupLine>& lines) {
             switch (e.key.keysym.scancode) {
                 case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return {SetupKey::Enter, {}};
                 case SDL_SCANCODE_SPACE: return {SetupKey::Space, {}};
-                case SDL_SCANCODE_ESCAPE: return {SetupKey::Escape, {}};
+                case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: return {SetupKey::Escape, {}};
                 case SDL_SCANCODE_F11:
                     settings_.fullscreen = !settings_.fullscreen;
                     apply_video();
                     return {};
                 default: return {};
             }
+        case SDL_FINGERDOWN: {
+            // A tap: which line it hit (the screen lays out the same lines each frame).
+            const int ty = int(e.tfinger.y * float(h));
+            const int line = ty >= setup_top_ && setup_line_h_ > 0 ? (ty - setup_top_) / setup_line_h_ : -1;
+            return {SetupKey::Tap, {}, line < int(lines.size()) ? line : -1};
+        }
         case SDL_CONTROLLERBUTTONDOWN:
             controller_event(e);
             switch (menu_button(e.cbutton.button)) {
@@ -656,6 +915,14 @@ void Sdl2Platform::draw_overlay(const SDL_Rect& picture) {
         SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 160);
         SDL_RenderFillRect(renderer_, &bg);
         draw_text(buf, picture.x + 2 * s, picture.y + s, s, {255, 255, 255, 255});
+    }
+    if (!mark_.empty()) {                          // rewind or fast forward, top right
+        const int s = std::max(1, h / 240);
+        const int tw = int(mark_.size()) * font::kCellW * s + 4 * s;
+        const SDL_Rect bg{picture.x + picture.w - tw - 2 * s, picture.y + 2 * s, tw, font::kCellH * s + 3 * s};
+        fill_round({bg.x - s, bg.y - s, bg.w + 2 * s, bg.h + 2 * s}, 3 * s, kGold, kGold);      // as the menu's panels
+        fill_round(bg, 3 * s, kNightTop, kNightBottom);
+        draw_label(mark_, bg.x + 2 * s, bg.y + s, s, kGold);
     }
     if (!info_.empty() || paused_) {
         const int s = std::max(1, h / 360);
@@ -834,7 +1101,25 @@ int Sdl2Platform::draw_hint(Menu::Hint hint, const std::string& label, int x, in
     int w = 0;
     auto cap = [&](const std::string& t) { w += draw_key_cap(t, x + w, y, s, draw) + s; };
     auto face = [&](int which) { w += draw_face_button(which, x + w, y, s, draw) + s; };
-    if (pad_mode_) {
+    // The on-screen buttons, drawn as they look: a gold ring round a night-blue face.
+    auto disc = [&](const char* t) {
+        const int r = 6 * s;
+        if (draw) {
+            fill_circle(x + w + r, y + 6 * s, r, kGold);
+            fill_circle(x + w + r, y + 6 * s, r - s, kNightTop);
+            draw_text(t, x + w + r - text_width(t, s) / 2, y + 2 * s, s, kGold);
+        }
+        w += 2 * r + 2 * s;
+    };
+    if (touch_mode_ && !pad_mode_) {
+        switch (hint) {
+            case H::Select: case H::Type: case H::Confirm: case H::Bind: case H::Done: disc("A"); break;
+            case H::Back: case H::Cancel: case H::Delete: disc("B"); break;
+            case H::Resume: cap("MENU"); break;
+            case H::Change: case H::Skip: cap("<>"); break;
+            case H::Tabs: case H::Shift: case H::Space: return 0;
+        }
+    } else if (pad_mode_) {
         switch (hint) {
             case H::Select: case H::Type: case H::Confirm: case H::Bind: face(menu_button(0)); break;
             case H::Back: case H::Delete: face(menu_button(1)); break;
@@ -1379,7 +1664,13 @@ void Sdl2Platform::show() {
     SDL_RenderClear(renderer_);
     draw_background(picture, *src, sw, sh);
     SDL_RenderCopy(renderer_, texture_, nullptr, &picture);
+    {
+        int w = 0, h = 0;
+        SDL_GetRendererOutputSize(renderer_, &w, &h);
+        touch_.layout(w, h, picture.y + picture.h, settings_.touch_size);
+    }
     draw_overlay(picture);
+    if (touch_mode_) draw_touch();
     if (!screenshot_.empty()) {
         int w = 0, h = 0;
         SDL_GetRendererOutputSize(renderer_, &w, &h);

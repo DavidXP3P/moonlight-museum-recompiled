@@ -22,6 +22,8 @@ namespace mmr {
 struct PlatformInput {
     std::uint16_t held = 0;
     std::uint16_t pressed = 0;
+    bool rewind = false;                     // the rewind button is held
+    bool fast = false;                       // fast forward: held, or switched on
 };
 
 class Platform {

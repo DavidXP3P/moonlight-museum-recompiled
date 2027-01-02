@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <deque>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -30,6 +32,7 @@
 #include "frontend/discord.hpp"
 #include "frontend/extras.hpp"
 #include "frontend/game_files.hpp"
+#include "frontend/launcher_achievements.hpp"
 #include "frontend/setup_screen.hpp"
 #include "formats/game_state.hpp"
 #include "frontend/settings.hpp"
@@ -57,6 +60,7 @@ struct Options {
     // Testing: keys pressed and screenshots taken at main-loop ticks (they count while the menu
     // pauses the game too), and a tick limit.
     std::vector<std::pair<long, std::string>> keys, shots, pokes;   // --key TICK:NAME[:HOLD], --poke TICK:ADDR=VALUE
+    std::vector<std::pair<long, std::string>> touches;              // --touch TICK:X,Y[:HOLD] (0-1 of the window)
     long ticks = -1;
 };
 
@@ -72,11 +76,11 @@ Options parse(int argc, char** argv) {
         if (a == "--frames") o.frames = std::stol(need(i));
         else if (a == "--screenshot") o.screenshot = need(i);
         else if (a == "--wav") o.wav = need(i);
-        else if (a == "--key" || a == "--shot" || a == "--poke") {
+        else if (a == "--key" || a == "--shot" || a == "--poke" || a == "--touch") {
             const std::string v = need(i);
             const auto c = v.find(':');
             if (c == std::string::npos) throw std::runtime_error(a + " wants TICK:VALUE");
-            (a == "--key" ? o.keys : a == "--shot" ? o.shots : o.pokes).emplace_back(std::stol(v.substr(0, c)), v.substr(c + 1));
+            (a == "--key" ? o.keys : a == "--shot" ? o.shots : a == "--poke" ? o.pokes : o.touches).emplace_back(std::stol(v.substr(0, c)), v.substr(c + 1));
         }
         else if (a == "--patch") o.patch = need(i);
         else if (a.rfind("--patch=", 0) == 0) o.patch = a.substr(8);
@@ -125,6 +129,13 @@ std::filesystem::path program_dir() {
 }
 
 Places find_places() {
+#ifdef __ANDROID__
+    // The app's own folder (RecompLauncher's save door reaches {files}/saves there).
+    if (const char* files = SDL_AndroidGetInternalStoragePath(); files && *files) {
+        const std::filesystem::path d(files);
+        return {d / "settings.ini", d / "saves"};
+    }
+#endif
     if (const char* data = std::getenv("RECOMPLAUNCHER_DATA"); data && *data) {
         const std::filesystem::path d(data);
         return {d / "settings.ini", d / "saves"};
@@ -145,6 +156,9 @@ Places find_places() {
 // A ROM nobody named: Kaze no Klonoa.ws (or .wsc, .zip) beside the program or in the current
 // folder, else the only .ws file there.
 std::filesystem::path rom_nearby() {
+#ifdef __ANDROID__
+    return {};                                   // nothing lies beside an app
+#endif
     for (const auto& dir : {program_dir(), std::filesystem::current_path()}) {
         std::error_code ec;
         if (dir.empty()) continue;
@@ -164,8 +178,10 @@ std::filesystem::path rom_nearby() {
 
 // The translation patch to use: --patch, else (translation on) the settings' file, else one
 // beside the ROM (see find_patch_beside).  Empty when the translation is off or none is found.
-std::filesystem::path find_patch(const Options& o, const mmr::Settings& s, const std::filesystem::path& rom) {
-    if (!o.patch.empty()) return mmr::utf8_path(o.patch);
+// RecompLauncher passes the patch the player picked every time; its Language setting (the
+// translation switch) can still turn it off.
+std::filesystem::path find_patch(const Options& o, const mmr::Settings& s, const std::filesystem::path& rom, bool launcher) {
+    if (!o.patch.empty()) return launcher && !s.translation ? std::filesystem::path() : mmr::utf8_path(o.patch);
     if (!s.translation) return {};
     if (!s.translation_patch.empty()) return mmr::utf8_path(s.translation_patch);
     return mmr::find_patch_beside(rom);
@@ -174,7 +190,7 @@ std::filesystem::path find_patch(const Options& o, const mmr::Settings& s, const
 // Messages go to a log file beside the settings where nobody sees a terminal: on Windows (a
 // window program) and under RecompLauncher, which shows the newest .log in crash reports.
 void open_log(const std::filesystem::path& dir, [[maybe_unused]] bool launcher) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
     const bool want = true;
 #else
     const bool want = launcher;
@@ -244,7 +260,7 @@ int run(Options o) {
     // ROM as dumped.  A patch that fails leaves the game in Japanese.
     std::vector<std::uint8_t> rom_bytes = rom_file;
     std::string patch_info, patch_error;
-    if (const auto patch_path = find_patch(o, settings, o.rom); !patch_path.empty()) {
+    if (const auto patch_path = find_patch(o, settings, o.rom, launcher); !patch_path.empty()) {
         try {
             auto result = mmr::apply_patch(rom_file, mmr::read_game_file(patch_path, mmr::kPatchExtensions));
             if (result.ok && (result.data.empty() || result.data.size() % 0x10000)) {
@@ -268,10 +284,34 @@ int run(Options o) {
 
     auto save_path = o.rom;
     if (!places.saves.empty()) {
+        // In a saves folder (RecompLauncher, Android, portable) the save has one name, whatever the
+        // ROM file is called, so the phone and the PC share it through the launcher's cloud saves.
+        // Versions before 1.1 named it after the ROM: that file is taken over once.
         std::filesystem::create_directories(places.saves, ec);
-        save_path = places.saves / o.rom.filename();
+        save_path = places.saves / "Kaze no Klonoa.sav";
+        if (!std::filesystem::exists(save_path, ec)) {
+            // The save named after this ROM, or else the newest .sav there (the ROM was renamed).
+            auto old_path = (places.saves / o.rom.filename()).replace_extension(".sav");
+            if (!std::filesystem::is_regular_file(old_path, ec)) {
+                old_path.clear();
+                std::filesystem::file_time_type newest{};
+                for (const auto& f : std::filesystem::directory_iterator(places.saves, ec)) {
+                    std::error_code fe;
+                    if (f.path().extension() != ".sav" || !f.is_regular_file(fe)) continue;
+                    const auto t = f.last_write_time(fe);
+                    if (old_path.empty() || t > newest) old_path = f.path(), newest = t;
+                }
+            }
+            if (!old_path.empty()) {
+                // Copied, not moved: the old file stays as it was, in case of a step back to 1.0.
+                std::filesystem::copy_file(old_path, save_path, ec);
+                std::fprintf(stderr, "save: %s taken over as %s\n", mmr::utf8_string(old_path.filename()).c_str(),
+                             mmr::utf8_string(save_path.filename()).c_str());
+            }
+        }
+    } else {
+        save_path.replace_extension(".sav");
     }
-    save_path.replace_extension(".sav");
     mmr::GameDriver game(rom, sound, save_path);
 
     if (o.have_stage) {
@@ -290,12 +330,22 @@ int run(Options o) {
     std::optional<mmr::GameDriver> saved_game;          // the debug menu's save state
     std::optional<mmr::SoundDriver> saved_sound;
     std::vector<std::uint8_t> saved_progress;               // achievement progress with the state
+    // Rewind: the game after each of the last frames, newest at the back (about 20 KB each; the
+    // stages are shared).  The back is always the game as it is now.
+    struct Moment {
+        mmr::GameDriver game;
+        mmr::SoundDriver sound;
+    };
+    std::deque<Moment> history;
+    bool rewound = false;                                   // rewind was used this session
     // RetroAchievements: reads the game's RAM and save RAM as the console's memory map.
     mmr::Achievements achievements(settings, [&] { return game.ram(); },
                                       [&]() -> const std::vector<std::uint8_t>& { return game.save_ram(); });
     achievements.set_cache(settings_path.parent_path() / "cache");
     achievements.start(rom_file, mmr::utf8_string(o.rom));
     mmr::Discord discord;
+    // RecompLauncher's own achievements (recomplauncher.json); nothing without the launcher.
+    mmr::LauncherAchievements launcher_achievements(MMR_VERSION);
     bool cheat_notice = false;
     double sample_debt = 0;
     long frames = 0;
@@ -319,6 +369,8 @@ int run(Options o) {
         game.set_latency(settings.latency, margin > 0);
         game.frame(in.held, in.pressed);
         mmr::apply_cheats(game, settings, in.held);
+        if (settings.any_cheat()) launcher_achievements.casual("cheats");
+        launcher_achievements.frame(game);
         // Achievements check the frame's memory; they wait while cheats are on.
         if (settings.achievements && settings.any_cheat()) {
             if (!cheat_notice && achievements.game_loaded())
@@ -337,6 +389,13 @@ int run(Options o) {
             rumble.update(game);
         }
         ++frames;
+        if (settings.rewind_seconds > 0) {
+            const auto keep = std::size_t(std::lround(settings.rewind_seconds * mmr::Platform::kFrameRate));
+            history.push_back({game, sound});
+            while (history.size() > keep) history.pop_front();
+        } else if (!history.empty()) {
+            history.clear();
+        }
         const int sample_rate = platform.sample_rate();
         if (apu->sample_rate() != sample_rate) apu = std::make_unique<mmr::Apu>(rom, sample_rate);
         // Keep the device's queue near its target by stretching the frame's sound by up to 1 %.
@@ -416,6 +475,25 @@ int run(Options o) {
         mmr::render_lcd(game.ram(), regs, lcd);
         platform.present(lcd);
     };
+    // Puts the game back to a copy.  The driver refers to this sound driver; both are rebuilt in
+    // place from the copies.
+    auto restore = [&](const mmr::GameDriver& g, const mmr::SoundDriver& snd) {
+        std::destroy_at(&sound);
+        std::construct_at(&sound, snd);
+        std::destroy_at(&game);
+        std::construct_at(&game, g);
+        game.session().rebase_room(g.session());
+    };
+    // One rewind step: drop the newest moment and go back to the one before.
+    auto rewind_step = [&] {
+        if (history.size() < 2) return;
+        history.pop_back();
+        restore(history.back().game, history.back().sound);
+        if (!rewound) {
+            rewound = true;
+            launcher_achievements.casual("rewind");
+        }
+    };
     // The debug menu's commands.
     // Answers to a command: in the menu under its items, in the game as a pop-up.
     auto tell = [&](const std::string& title, const std::string& text) {
@@ -428,6 +506,9 @@ int run(Options o) {
             platform.set_menu_status("Warp is off while achievements are on");
         } else if (c == C::Warp) {
             game.start_stage(settings.warp_stage);
+            launcher_achievements.casual("warp");
+            history.clear();
+            platform.stop_fast();
             platform.reset_afterglow();
             platform.set_menu_status("Warped to " + std::to_string(settings.warp_stage / 6 + 1) + "-" +
                                      std::to_string(settings.warp_stage % 6 + 1));
@@ -442,12 +523,10 @@ int run(Options o) {
                 tell("Save state", "No state saved yet");
                 return;
             }
-            // The driver refers to this sound driver; both are rebuilt in place from the copies.
-            std::destroy_at(&sound);
-            std::construct_at(&sound, *saved_sound);
-            std::destroy_at(&game);
-            std::construct_at(&game, *saved_game);
-            game.session().rebase_room(saved_game->session());
+            restore(*saved_game, *saved_sound);
+            launcher_achievements.casual("save_state");
+            history.clear();
+            platform.stop_fast();
             achievements.load_progress(saved_progress);
             platform.reset_afterglow();
             tell("Save state", "State loaded");
@@ -484,6 +563,19 @@ int run(Options o) {
             if (t == tick) { e.type = SDL_KEYDOWN; SDL_PushEvent(&e); platform.set_test_key(e.key.keysym.scancode, true); }
             if (t + std::max(hold, 2L) == tick) { e.type = SDL_KEYUP; SDL_PushEvent(&e); platform.set_test_key(e.key.keysym.scancode, false); }
         }
+        for (std::size_t n = 0; n < o.touches.size(); ++n) {
+            // X,Y or X,Y:HOLD: a finger down at that place of the window, up HOLD ticks later
+            const auto& [t, spec] = o.touches[n];
+            const auto comma = spec.find(','), c = spec.find(':');
+            const long hold = c == std::string::npos ? 2 : std::stol(spec.substr(c + 1));
+            SDL_Event e{};
+            e.tfinger.touchId = 1;
+            e.tfinger.fingerId = SDL_FingerID(n + 1);
+            e.tfinger.x = std::stof(spec.substr(0, comma));
+            e.tfinger.y = std::stof(spec.substr(comma + 1, c == std::string::npos ? std::string::npos : c - comma - 1));
+            if (t == tick) { e.type = SDL_FINGERDOWN; SDL_PushEvent(&e); }
+            if (t + std::max(hold, 2L) == tick) { e.type = SDL_FINGERUP; SDL_PushEvent(&e); }
+        }
         for (const auto& [t, spec] : o.pokes)
             if (t == tick) {
                 const auto eq = spec.find('=');
@@ -509,6 +601,7 @@ int run(Options o) {
                 info.list.push_back({e.title, e.description, e.badge, e.group, e.progress, e.unlocked_on, e.points, e.unlocked, e.rarity});
             platform.set_achievement_info(std::move(info));
             if (settings.achievements) achievements.idle();
+            launcher_achievements.idle();
         }
         if (platform.take_settings_changed()) settings.save(settings_path);
         if (!platform.menu_open()) command(platform.take_command());       // save state buttons
@@ -535,6 +628,18 @@ int run(Options o) {
         const double speed = std::clamp(settings.speed, 25, 200) / 100.0;
         const double rate = mmr::Platform::kFrameRate * speed;
         const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / rate));
+        // Fast forward runs several game frames per frame shown, each with its share of the sound;
+        // rewind goes back one moment per frame shown, without sound.
+        auto run_frames = [&](const mmr::PlatformInput& in, int due, double run_rate) {
+            platform.set_mark(in.rewind ? "<< Rewind" : in.fast ? ">> " + std::to_string(settings.fast_speed) + "x" : "");
+            if (in.rewind) {
+                for (int i = 0; i < due; ++i) rewind_step();
+                return;
+            }
+            const int times = in.fast ? settings.fast_speed : 1;
+            for (int i = 0; i < due * times && frames != o.frames; ++i)
+                step(i == 0 ? in : mmr::PlatformInput{in.held, 0}, run_rate * times);
+        };
 
         if (sync == mmr::Sync::Timer) {
             const auto now = Clock::now();
@@ -546,7 +651,7 @@ int run(Options o) {
             const auto in = platform.poll_input();
             if (platform.menu_open()) continue;
             const bool hold = platform.paused() && !platform.take_step();
-            if (!hold) step(in, rate);
+            if (!hold) run_frames(in, 1, rate);
             next += period;
             if (Clock::now() < next || frames == o.frames || hold) render();
             continue;
@@ -571,8 +676,7 @@ int run(Options o) {
             due = ++refreshes % every == 0 ? 1 : 0;
         }
         if (platform.paused()) due = platform.take_step() ? 1 : 0;
-        for (int i = 0; i < due && frames != o.frames; ++i)
-            step(i == 0 ? in : mmr::PlatformInput{in.held, 0}, run_rate);
+        run_frames(in, due, run_rate);
         render();
         // If the driver ignores VSync, presenting returns at once: wait out the refresh ourselves.
         const int hz = platform.display_refresh() > 0 ? platform.display_refresh() : 60;

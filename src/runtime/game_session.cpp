@@ -27,7 +27,7 @@ constexpr int sgn(int v) { return (v > 0) - (v < 0); }
 // ---------------------------------------------------------------- access --
 
 GameSession::GameSession(const Rom& rom, SoundDriver& sound)
-    : rom_(rom), sound_(sound), stages_(load_stages(rom)) {}
+    : rom_(rom), sound_(sound), stages_(std::make_shared<const std::vector<Stage>>(load_stages(rom))) {}
 
 GameSession::u8 GameSession::list8(unsigned off) const {
     return rom_.u8(std::uint32_t(w(0x13C4)) * 16 + (off & 0xFFFF));
@@ -1294,7 +1294,7 @@ std::uint16_t GameSession::room_word(int tx, int ty, bool repeat_edges) const {
         else if (rx >= last) rx = last - 4 + (rx & 3);
     }
     if (rx < 0 || ry < 0 || rx >= room_->width * 32 || ry >= room_->height * 32) return kWideNone;
-    const Stage& st = stages_[stage_index_];
+    const Stage& st = (*stages_)[stage_index_];
     const u16 word = st.metatile(rom_, room_->cell(rx >> 2, ry >> 2)).at(rx & 3, ry & 3).raw;
     return up ? turned(word) : word;
 }
@@ -1743,7 +1743,7 @@ void GameSession::animated_tiles(bool icons, bool held, bool player) {
 
 // 1C68 / 42F9 / 46D5
 void GameSession::load_maps() {
-    const Stage& st = stages_[stage_index_];
+    const Stage& st = (*stages_)[stage_index_];
     const Bytes tiles = st.tiles(rom_);
     std::copy_n(tiles.begin(), std::min<std::size_t>(tiles.size(), 0x2000), ram_.begin() + 0x2000);
     const auto* pal = reinterpret_cast<const u8*>(&st.header.palette);
@@ -1761,7 +1761,7 @@ void GameSession::load_maps() {
 
 // Screen 1's background picture and screen 2's view of the room, turned on turned stages.
 void GameSession::draw_room_maps() {
-    const Stage& st = stages_[stage_index_];
+    const Stage& st = (*stages_)[stage_index_];
     const Room bg = background_screen(rom_, stage_index_);
     auto bg_word = [&](int tx, int ty) { return st.metatile(rom_, bg.cell(tx >> 2, ty >> 2)).at(tx & 3, ty & 3).raw; };
     if (vertical()) {                                             // 474B: rows become columns, right to left
@@ -1776,7 +1776,7 @@ void GameSession::draw_room_maps() {
 
 // The original streams one row or column per VBlank; the visible window is the same.
 void GameSession::refresh_map2() {
-    const Stage& st = stages_[stage_index_];
+    const Stage& st = (*stages_)[stage_index_];
     const bool up = vertical();
     const int cx = sw(0x13A0) >> 7, cy = w(0x13A2) >> 7;
     for (int ty = cy; ty < cy + 19; ++ty)
@@ -1884,19 +1884,22 @@ void GameSession::checkpoint_restore() {
 }
 
 void GameSession::rebase_room(const GameSession& from) {
+    // Copies share the stages, so room_ already points at the right room; a session built on
+    // its own (other stages) looks the room up by its place in the list.
+    if (stages_ == from.stages_) return;
     room_ = nullptr;
-    for (std::size_t i = 0; i < from.stages_.size() && i < stages_.size(); ++i)
-        for (std::size_t j = 0; j < from.stages_[i].rooms.size() && j < stages_[i].rooms.size(); ++j)
-            if (&from.stages_[i].rooms[j] == from.room_) {
-                room_ = &stages_[i].rooms[j];
+    for (std::size_t i = 0; i < from.stages_->size() && i < stages_->size(); ++i)
+        for (std::size_t j = 0; j < (*from.stages_)[i].rooms.size() && j < (*stages_)[i].rooms.size(); ++j)
+            if (&(*from.stages_)[i].rooms[j] == from.room_) {
+                room_ = &(*stages_)[i].rooms[j];
                 return;
             }
 }
 
 bool GameSession::start_stage(int index) {
-    if (index < 0 || index >= int(stages_.size())) return false;
+    if (index < 0 || index >= int(stages_->size())) return false;
     stage_index_ = index;
-    const Stage& st = stages_[index];
+    const Stage& st = (*stages_)[index];
     const u16 scratch = w(fmt::ram::Scratch);
     ram_.fill(0);
     setw(fmt::ram::Scratch, scratch);
@@ -1935,7 +1938,7 @@ bool GameSession::start_stage(int index) {
 }
 
 void GameSession::set_entry_facing() {
-    const Stage& st = stages_[stage_index_];
+    const Stage& st = (*stages_)[stage_index_];
     b(0x13E3) &= 0x7F;
     if ((rom_.u8(kEntryFacingTable + st.world()) >> st.stage()) & 1) b(0x13E3) |= 0x80;
 }
@@ -1950,7 +1953,7 @@ void GameSession::warp(int room, int x, int y) {
 
 // 24BA - 2595
 void GameSession::load_room() {
-    const Stage& st = stages_[stage_index_];
+    const Stage& st = (*stages_)[stage_index_];
     const int number = b(0x13FE);
     const Room* room = st.room(number);
     if (!room) throw FormatError("stage " + std::to_string(stage_index_) + " has no room " + std::to_string(number));

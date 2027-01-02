@@ -10,3 +10,10 @@ dist/
 *.ips
 *.bps
 *.ups
+# Android: Gradle's and the NDK's work folders, the local SDK path, and signing keys (never commit)
+android/.gradle/
+android/.kotlin/
+android/app/.cxx/
+android/local.properties
+*.keystore
+*.jks

@@ -12,7 +12,7 @@ namespace mmr {
 
 namespace {
 constexpr const char* kActionKeys[kActionCount] = {"up", "down", "left", "right", "a", "b", "start", "menu",
-                                                         "save_state", "load_state"};
+                                                         "save_state", "load_state", "rewind", "fast_forward"};
 
 std::string trim(std::string s) {
     const auto b = s.find_first_not_of(" \t\r");
@@ -32,7 +32,7 @@ bool to_bool(const std::string& v) { return v == "1" || v == "true" || v == "on"
 
 const char* action_name(Action a) {
     static constexpr const char* kNames[kActionCount] = {"Up", "Down", "Left", "Right", "Jump (A)", "Wind (B)", "Start",
-                                                         "Menu", "Save state", "Load state"};
+                                                         "Menu", "Save state", "Load state", "Rewind", "Fast forward"};
     return kNames[int(a)];
 }
 
@@ -155,6 +155,8 @@ void Settings::reset_keys() {
     keys[int(Action::Menu)] = {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_F10};
     keys[int(Action::SaveState)] = {SDL_SCANCODE_F5, SDL_SCANCODE_UNKNOWN};
     keys[int(Action::LoadState)] = {SDL_SCANCODE_F9, SDL_SCANCODE_UNKNOWN};
+    keys[int(Action::Rewind)] = {SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_UNKNOWN};
+    keys[int(Action::FastForward)] = {SDL_SCANCODE_TAB, SDL_SCANCODE_UNKNOWN};
 }
 
 void Settings::reset_pad() {
@@ -168,6 +170,8 @@ void Settings::reset_pad() {
     pad[int(Action::Menu)] = SDL_CONTROLLER_BUTTON_BACK;
     pad[int(Action::SaveState)] = SDL_CONTROLLER_BUTTON_INVALID;     // free for the player to pick
     pad[int(Action::LoadState)] = SDL_CONTROLLER_BUTTON_INVALID;
+    pad[int(Action::Rewind)] = SDL_CONTROLLER_BUTTON_LEFTSHOULDER;
+    pad[int(Action::FastForward)] = SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
 }
 
 std::filesystem::path Settings::default_path() {
@@ -246,6 +250,11 @@ void Settings::load(const std::filesystem::path& path) {
     if (auto v = get("input.stick_dead_zone")) stick_dead_zone = to_int(*v, 10, 80, stick_dead_zone);
     if (auto v = get("input.menu_swap")) menu_swap = to_bool(*v);
     if (auto v = get("input.latency")) latency = to_int(*v, 0, kLatencyLevels - 1, latency);
+    if (auto v = get("input.rewind_seconds")) rewind_seconds = to_int(*v, 0, 60, rewind_seconds);
+    if (auto v = get("input.fast_speed")) fast_speed = to_int(*v, 2, 8, fast_speed);
+    if (auto v = get("input.fast_toggle")) fast_toggle = to_bool(*v);
+    if (auto v = get("input.touch_controls")) touch_controls = to_bool(*v);
+    if (auto v = get("input.touch_size")) touch_size = to_int(*v, 80, 130, touch_size);
     for (int a = 0; a < kActionCount; ++a) {
         if (auto v = get((std::string("keys.") + kActionKeys[a]).c_str())) {
             std::array<SDL_Scancode, 2> codes{SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN};
@@ -277,7 +286,8 @@ bool Settings::save(const std::filesystem::path& path) const {
       << "\nband_limited=" << int(band_limited) << "\nwahoo=" << int(wahoo) << "\nsample_rate=" << sample_rate << "\nbuffer=" << audio_buffer
       << "\nchannel_mute=" << channel_mute << "\n\n";
     f << "[input]\nlatency=" << latency << "\nrumble=" << int(rumble) << "\nrumble_strength=" << rumble_strength << "\nstick_dead_zone=" << stick_dead_zone
-      << "\nmenu_swap=" << int(menu_swap)
+      << "\nmenu_swap=" << int(menu_swap) << "\nrewind_seconds=" << rewind_seconds << "\nfast_speed=" << fast_speed
+      << "\nfast_toggle=" << int(fast_toggle) << "\ntouch_controls=" << int(touch_controls) << "\ntouch_size=" << touch_size
       << "\n\n[achievements]\nenabled=" << int(achievements) << "\nuser=" << ra_user << "\ntoken=" << ra_token
       << "\npopups=" << int(ra_popups)
       << "\n\n[game]\nrom=" << rom_path << "\nuse_patch=" << int(translation) << "\npatch=" << translation_patch

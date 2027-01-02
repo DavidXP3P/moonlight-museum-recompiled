@@ -10,11 +10,13 @@
 
 namespace mmr {
 
-// Buttons the player can bind; the menu key opens the overlay, the last two save and load the
-// quick save state.
-enum class Action { Up, Down, Left, Right, A, B, Start, Menu, SaveState, LoadState, Count };
+// Buttons the player can bind; the menu key opens the overlay, then the quick save state, and
+// rewind and fast forward (held, or fast forward pressed once to switch).
+enum class Action { Up, Down, Left, Right, A, B, Start, Menu, SaveState, LoadState, Rewind, FastForward, Count };
 constexpr int kActionCount = int(Action::Count);
 const char* action_name(Action a);
+constexpr int kRewindChoices[] = {0, 10, 20, 30, 60};
+constexpr int kFastChoices[] = {2, 3, 4, 6, 8};
 
 // How a controller names its buttons (the menu's button pictures and the binding page).
 enum class PadStyle { Xbox, PlayStation, Nintendo };
@@ -101,6 +103,11 @@ struct Settings {
     int rumble_strength = 70;            // 0-100
     int stick_dead_zone = 35;            // 10-80 % of the way (stick.hpp)
     bool menu_swap = false;              // this program's menus: the right button (B) selects, the lower one (A) goes back
+    int rewind_seconds = 20;             // how far back rewind reaches: 0 (off), 10, 20, 30 or 60
+    int fast_speed = 3;                  // fast forward: times the game's speed, 2-8
+    bool fast_toggle = false;            // false: fast while the button is held; true: a press switches it
+    bool touch_controls = true;          // on-screen buttons once the screen is touched (phones, tablets)
+    int touch_size = 100;                // their size, 80-130 %
     std::array<std::array<SDL_Scancode, 2>, kActionCount> keys{};
     std::array<SDL_GameControllerButton, kActionCount> pad{};
     // Achievements (RetroAchievements, softcore).  The token stands in for the password, which is
